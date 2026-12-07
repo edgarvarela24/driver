@@ -240,6 +240,42 @@ Integration tests never touch a real repository. Each test:
 1. **`core/event.zig` and `core/state.zig`.** The tagged-union events, the
    `[5]AmendFrame` stack, and `fold()`. Unit-test every happy path, nested
    `amend`, and `reverse` edge case before moving on.
+
+   Progress:
+
+   - [x] `Event` envelope and `EventPayload` tagged union
+   - [x] Forward flow: an advance needs a green check, and spends it
+   - [x] `reverse` lands on the named stage and clears the green check
+   - [ ] Decide: is `reverse` to the current stage legal, or an error?
+   - [ ] Reverse guard: reject a target later than the current stage
+   - [ ] Gear: `RunState.gear`, set by `gear_changed`
+   - [ ] Hashes: keep each `run_advanced.output_hash` per stage, and
+         `verified_code_hash`, in `RunState`
+   - [ ] Decide: what a `reverse` does to hashes at or after its target
+   - [ ] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
+   - [ ] Amend push: only a strictly earlier stage, never one already on the
+         stack
+   - [ ] Amend pop: `run_amend_completed` re-hashes the artifact and returns
+         to the interrupted stage
+   - [ ] Decide: what `RunState.stage` means mid-amend, and whether the green
+         check is per frame
+   - [ ] Nested amend tests, including a full stack
+   - [ ] Lifecycle: empty ledger, `run_started` first and exactly once,
+         `run_completed` only at Release, nothing after it
+   - [ ] `seq` is contiguous from 0
+   - [ ] Delete `Stage.prev()`, unused since `reverse` takes a target
+   - [ ] Pull the body of `fold`'s loop into a per-event function, so a
+         command can ask whether a candidate event is legal
+   - [ ] JSONL encode/decode in `event.zig`, hashes as hex
+   - [ ] Telemetry counts, once Evolve reads them
+
+   Open questions:
+
+   - Does `run_checked` carry the hash of what it checked, so a `shift` can
+     tell a stale green from a current one?
+   - Does the checkpoint commit go in the ledger, or is it found by ref name?
+   - Do events carry a timestamp, and if so who supplies it to a pure core?
+
 2. **`core/artifact.zig`.** The strict frontmatter parser over `[]const u8`,
    with line-numbered errors.
 3. **`core/gate.zig`.** The four pure checks: SHA-256 drift, `@verifies`
