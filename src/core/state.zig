@@ -37,36 +37,36 @@ pub const Stage = enum {
 pub const RunState = struct {
     stage: Stage,
     amend_stack: []const Stage,
+    gate_passed: bool,
 };
 
 pub fn fold(events: []const Event) !RunState {
     var state = RunState{
         .stage = .design,
         .amend_stack = &[_]Stage{},
+        .gate_passed = false,
     };
-
-    var gate_passed = false;
 
     for (events) |e| {
         switch (e.payload) {
             .run_started => {},
             .run_completed => {},
-            .run_reversed => {
-                const prev_stage = state.stage.prev() orelse return error.AlreadyAtInitialStage;
-                state.stage = prev_stage;
+            .run_reversed => |payload| {
+                state.gate_passed = false;
+                state.stage = payload.to;
             },
             .run_advanced => {
-                if (!gate_passed) {
+                if (!state.gate_passed) {
                     return error.GateNotPassed;
                 }
-                gate_passed = false;
+                state.gate_passed = false;
                 const next_stage = state.stage.next() orelse return error.AlreadyAtFinalStage;
                 state.stage = next_stage;
             },
             .run_amend_started => {},
             .run_amend_completed => {},
-            .run_checked => {
-                gate_passed = e.payload.run_checked.passed;
+            .run_checked => |payload| {
+                state.gate_passed = payload.passed;
             },
             .gear_changed => {},
         }
@@ -86,9 +86,9 @@ fn ledger(comptime payloads: []const EventPayload) [payloads.len]Event {
     return events;
 }
 
-// 64 hex chars, the length of a SHA-256 digest in the ledger.
-const fake_hash: [64]u8 = @splat('a');
-const fake_code_hash: [64]u8 = @splat('c');
+// Raw SHA-256 digests. Hex is the codec's concern.
+const fake_hash: [32]u8 = @splat('a');
+const fake_code_hash: [32]u8 = @splat('c');
 
 const green: EventPayload = .{ .run_checked = .{ .passed = true } };
 const advance: EventPayload = .{ .run_advanced = .{
@@ -99,6 +99,10 @@ const advance_out_of_verify: EventPayload = .{ .run_advanced = .{
     .output_hash = fake_hash,
     .verified_code_hash = fake_code_hash,
 } };
+
+fn reverseTo(stage: Stage) EventPayload {
+    return .{ .run_reversed = .{ .to = stage, .reason = "test" } };
+}
 
 test "fold: start then five gated advances lands on release" {
     const events = ledger(&.{
@@ -120,6 +124,32 @@ test "fold: a green check is spent by the advance it gated" {
         .run_started,
         green, advance, // design -> refine
         advance, // refine -> implement, but nothing checked refine
+    });
+
+    try std.testing.expectError(error.GateNotPassed, fold(&events));
+}
+
+test "fold: reverse lands on the named stage, however far back" {
+    const events = ledger(&.{
+        .run_started,
+        green, advance, // design -> refine
+        green, advance, // refine -> implement
+        green, advance, // implement -> verify
+        reverseTo(.design), // three stages back in one event
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(Stage.design, state.stage);
+}
+
+test "fold: a green check does not survive a reverse" {
+    const events = ledger(&.{
+        .run_started,
+        green, advance, // design -> refine
+        green, // refine is green
+        reverseTo(.design), // one step back, so only the gate is under test
+        advance, // design -> refine on refine's stale green
     });
 
     try std.testing.expectError(error.GateNotPassed, fold(&events));
