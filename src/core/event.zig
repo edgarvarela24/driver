@@ -1,46 +1,24 @@
-//! Pure. Tagged-union Event and its JSONL line encode/decode.
+const Stage = @import("state.zig").Stage;
+
 pub const EventPayload = union(enum) {
     run_started,
     run_completed,
-    run_reversed: struct {
-        reason: []const u8,
-    },
-    run_advanced: struct {
-        output_hash: []const u8,
-        verified_code_hash: ?[]const u8,
-    },
-    run_amend_started: struct {
-        to: Stage,
-        reason: []const u8,
-    },
-    run_amend_completed: struct {
-        output_hash: []const u8,
-    },
-    run_checked: struct {
-        passed: bool,
-    },
-    gear_changed,
+    run_reversed: struct { to: Stage, reason: []const u8 },
+    run_advanced: struct { output_hash: [64]u8, verified_code_hash: ?[64]u8 },
+    run_amend_started: struct { to: Stage, reason: [64]u8 },
+    run_amend_completed: struct { output_hash: [64]u8 },
+    run_checked: struct { passed: bool },
+    gear_changed: struct { to: Gear },
 };
 
 pub const Event = struct {
     seq: u64,
     payload: EventPayload,
-    gear: Gear,
-    git_checkpoint: ?[]const u8,
 };
 
 pub const Gear = enum {
     manual,
-    asssist,
+    assist,
     cruise,
     autopilot,
-};
-
-pub const Stage = union(enum) {
-    design,
-    refine,
-    implement,
-    verify,
-    evolve,
-    release,
 };
