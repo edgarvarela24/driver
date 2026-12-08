@@ -52,6 +52,9 @@ pub fn fold(events: []const Event) !RunState {
             .run_started => {},
             .run_completed => {},
             .run_reversed => |payload| {
+                if (payload.to == state.stage) {
+                    return error.CannotReverseToCurrentStage;
+                }
                 state.gate_passed = false;
                 state.stage = payload.to;
             },
@@ -153,4 +156,13 @@ test "fold: a green check does not survive a reverse" {
     });
 
     try std.testing.expectError(error.GateNotPassed, fold(&events));
+}
+
+test "fold: reverse to the current stage is an error" {
+    const events = ledger(&.{
+        .run_started,
+        reverseTo(.design),
+    });
+
+    try std.testing.expectError(error.CannotReverseToCurrentStage, fold(&events));
 }
