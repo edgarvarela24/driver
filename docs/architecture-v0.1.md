@@ -247,7 +247,7 @@ Integration tests never touch a real repository. Each test:
    - [x] Forward flow: an advance needs a green check, and spends it
    - [x] `reverse` lands on the named stage and clears the green check
    - [x] Decide: is `reverse` to the current stage legal, or an error?
-   - [ ] Reverse guard: reject a target later than the current stage
+   - [x] Reverse guard: reject a target later than the current stage
    - [ ] Gear: `RunState.gear`, set by `gear_changed`
    - [ ] Hashes: keep each `run_advanced.output_hash` per stage, and
          `verified_code_hash`, in `RunState`

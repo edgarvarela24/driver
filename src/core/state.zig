@@ -32,6 +32,10 @@ pub const Stage = enum {
             .release => .evolve,
         };
     }
+
+    pub fn isGreaterThan(self: Stage, other: Stage) bool {
+        return @backingInt(self) > @backingInt(other);
+    }
 };
 
 pub const RunState = struct {
@@ -54,6 +58,9 @@ pub fn fold(events: []const Event) !RunState {
             .run_reversed => |payload| {
                 if (payload.to == state.stage) {
                     return error.CannotReverseToCurrentStage;
+                }
+                if (payload.to.isGreaterThan(state.stage)) {
+                    return error.CannotReverseToLaterStage;
                 }
                 state.gate_passed = false;
                 state.stage = payload.to;
@@ -165,4 +172,13 @@ test "fold: reverse to the current stage is an error" {
     });
 
     try std.testing.expectError(error.CannotReverseToCurrentStage, fold(&events));
+}
+
+test "fold: reverse to a later stage is illegal" {
+    const events = ledger(&.{
+        .run_started,
+        reverseTo(.verify),
+    });
+
+    try std.testing.expectError(error.CannotReverseToLaterStage, fold(&events));
 }
