@@ -45,6 +45,8 @@ pub const RunState = struct {
     amend_stack: []const Stage,
     gate_passed: bool,
     gear: Gear,
+    artifact_hashes: std.EnumArray(Stage, ?[32]u8),
+    verified_code_hash: ?[32]u8,
 };
 
 pub fn fold(events: []const Event) !RunState {
@@ -53,6 +55,15 @@ pub fn fold(events: []const Event) !RunState {
         .amend_stack = &[_]Stage{},
         .gate_passed = false,
         .gear = .manual,
+        .artifact_hashes = std.EnumArray(Stage, ?[32]u8).init(.{
+            .design = null,
+            .refine = null,
+            .implement = null,
+            .verify = null,
+            .evolve = null,
+            .release = null,
+        }),
+        .verified_code_hash = null,
     };
 
     for (events) |e| {
@@ -69,11 +80,15 @@ pub fn fold(events: []const Event) !RunState {
                 state.gate_passed = false;
                 state.stage = payload.to;
             },
-            .run_advanced => {
+            .run_advanced => |payload| {
                 if (!state.gate_passed) {
                     return error.GateNotPassed;
                 }
                 state.gate_passed = false;
+                state.artifact_hashes.set(state.stage, payload.output_hash);
+                if (payload.verified_code_hash) |code_hash| {
+                    state.verified_code_hash = code_hash;
+                }
                 const next_stage = state.stage.next() orelse return error.AlreadyAtFinalStage;
                 state.stage = next_stage;
             },
@@ -202,4 +217,25 @@ test "fold: gear changes are caught and recorded" {
     const state = try fold(&events);
 
     try std.testing.expectEqual(.autopilot, state.gear);
+}
+
+test "fold: hashes are recorded in the advance event" {
+    const events = ledger(&.{
+        .run_started,
+        green, advance, // design -> refine
+        green, advance, // refine -> implement
+        green, advance, // implement -> verify
+        green, advance_out_of_verify, // verify -> evolve
+        green, advance, // evolve -> release
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.design));
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.refine));
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.implement));
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.verify));
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.evolve));
+    try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.verify));
+    try std.testing.expectEqual(fake_code_hash, state.verified_code_hash);
 }

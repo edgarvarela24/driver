@@ -249,7 +249,7 @@ Integration tests never touch a real repository. Each test:
    - [x] Decide: is `reverse` to the current stage legal, or an error?
    - [x] Reverse guard: reject a target later than the current stage
    - [x] Gear: `RunState.gear`, set by `gear_changed`
-   - [ ] Hashes: keep each `run_advanced.output_hash` per stage, and
+   - [x] Hashes: keep each `run_advanced.output_hash` per stage, and
          `verified_code_hash`, in `RunState`
    - [ ] Decide: what a `reverse` does to hashes at or after its target
    - [ ] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
