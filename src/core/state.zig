@@ -1,7 +1,9 @@
 const std = @import("std");
+
 const event = @import("event.zig");
 const Event = event.Event;
 const EventPayload = event.EventPayload;
+const Gear = event.Gear;
 
 pub const Stage = enum {
     design,
@@ -42,6 +44,7 @@ pub const RunState = struct {
     stage: Stage,
     amend_stack: []const Stage,
     gate_passed: bool,
+    gear: Gear,
 };
 
 pub fn fold(events: []const Event) !RunState {
@@ -49,6 +52,7 @@ pub fn fold(events: []const Event) !RunState {
         .stage = .design,
         .amend_stack = &[_]Stage{},
         .gate_passed = false,
+        .gear = .manual,
     };
 
     for (events) |e| {
@@ -78,7 +82,9 @@ pub fn fold(events: []const Event) !RunState {
             .run_checked => |payload| {
                 state.gate_passed = payload.passed;
             },
-            .gear_changed => {},
+            .gear_changed => |payload| {
+                state.gear = payload.to;
+            },
         }
     }
 
@@ -181,4 +187,19 @@ test "fold: reverse to a later stage is illegal" {
     });
 
     try std.testing.expectError(error.CannotReverseToLaterStage, fold(&events));
+}
+
+fn changeGear(gear: Gear) EventPayload {
+    return .{ .gear_changed = .{ .to = gear } };
+}
+
+test "fold: gear changes are caught and recorded" {
+    const events = ledger(&.{
+        .run_started,
+        changeGear(.autopilot),
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(.autopilot, state.gear);
 }
