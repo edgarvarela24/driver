@@ -78,7 +78,13 @@ pub fn fold(events: []const Event) !RunState {
                     return error.CannotReverseToLaterStage;
                 }
                 state.gate_passed = false;
-                state.stage = payload.to;
+                if (Stage.verify.isGreaterThan(payload.to) or payload.to == .verify) {
+                    state.verified_code_hash = null;
+                }
+                while (state.stage != payload.to) : (state.stage = state.stage.prev().?) {
+                    state.artifact_hashes.set(state.stage, null);
+                }
+                state.artifact_hashes.set(state.stage, null);
             },
             .run_advanced => |payload| {
                 if (!state.gate_passed) {
@@ -238,4 +244,108 @@ test "fold: hashes are recorded in the advance event" {
     try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.evolve));
     try std.testing.expectEqual(fake_hash, state.artifact_hashes.get(.verify));
     try std.testing.expectEqual(fake_code_hash, state.verified_code_hash);
+}
+
+// --- reverse and hashes --------------------------------------------------
+/// A digest unique to `stage`, so a test can tell whose hash sits in a slot.
+fn hashOf(stage: Stage) [32]u8 {
+    return @splat(@as(u8, 'A') + @backingInt(stage));
+}
+
+/// The advance out of `stage`, carrying that stage's own digest, plus the
+/// code hash when the stage is Verify.
+fn advanceFrom(stage: Stage) EventPayload {
+    return .{ .run_advanced = .{
+        .output_hash = hashOf(stage),
+        .verified_code_hash = if (stage == .verify) fake_code_hash else null,
+    } };
+}
+
+/// Fills `buf` with the ledger of a Run that walked from Design to `to`, then
+/// appends `last` if given. Returns the used part.
+fn walk(buf: *[12]Event, to: Stage, last: ?EventPayload) []const Event {
+    var len: usize = 0;
+    buf[len] = .{ .seq = len, .payload = .run_started };
+    len += 1;
+
+    var stage: Stage = .design;
+    while (stage != to) : (stage = stage.next().?) {
+        buf[len] = .{ .seq = len, .payload = green };
+        buf[len + 1] = .{ .seq = len + 1, .payload = advanceFrom(stage) };
+        len += 2;
+    }
+
+    if (last) |payload| {
+        buf[len] = .{ .seq = len, .payload = payload };
+        len += 1;
+    }
+    return buf[0..len];
+}
+
+test "fold: reverse clears the artifact hashes at and after its target" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        green, advanceFrom(.refine), // refine -> implement
+        green,              advanceFrom(.implement), // implement -> verify
+        reverseTo(.refine),
+    });
+
+    const state = try fold(&events);
+
+    // Upstream of the target: still passed, hash kept.
+    try std.testing.expectEqual(hashOf(.design), state.artifact_hashes.get(.design));
+    // The target is the active stage again, so it has no exit hash.
+    try std.testing.expectEqual(null, state.artifact_hashes.get(.refine));
+    // Downstream of the target: abandoned.
+    try std.testing.expectEqual(null, state.artifact_hashes.get(.implement));
+}
+
+test "fold: reverse to verify clears the verified code hash" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        green, advanceFrom(.refine), // refine -> implement
+        green, advanceFrom(.implement), // implement -> verify
+        green, advanceFrom(.verify), // verify -> evolve, records the code hash
+        reverseTo(.verify), // nearest target that un-passes Verify
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(null, state.verified_code_hash);
+}
+
+test "fold: reverse to evolve keeps the verified code hash" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        green, advanceFrom(.refine), // refine -> implement
+        green, advanceFrom(.implement), // implement -> verify
+        green, advanceFrom(.verify), // verify -> evolve, records the code hash
+        green, advanceFrom(.evolve), // evolve -> release
+        reverseTo(.evolve), // Verify is still passed
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(fake_code_hash, state.verified_code_hash);
+    try std.testing.expectEqual(hashOf(.verify), state.artifact_hashes.get(.verify));
+}
+
+test "fold: a reverse leaves the hashes a fresh run to its target would have" {
+    for (std.enums.values(Stage)) |from| {
+        for (std.enums.values(Stage)) |target| {
+            if (!from.isGreaterThan(target)) continue;
+            errdefer std.debug.print("reverse {t} -> {t}\n", .{ from, target });
+
+            var reversed_buf: [12]Event = undefined;
+            var fresh_buf: [12]Event = undefined;
+            const reversed = try fold(walk(&reversed_buf, from, reverseTo(target)));
+            const fresh = try fold(walk(&fresh_buf, target, null));
+
+            try std.testing.expectEqual(fresh.artifact_hashes, reversed.artifact_hashes);
+            try std.testing.expectEqual(fresh.verified_code_hash, reversed.verified_code_hash);
+        }
+    }
 }

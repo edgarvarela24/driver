@@ -251,7 +251,7 @@ Integration tests never touch a real repository. Each test:
    - [x] Gear: `RunState.gear`, set by `gear_changed`
    - [x] Hashes: keep each `run_advanced.output_hash` per stage, and
          `verified_code_hash`, in `RunState`
-   - [ ] Decide: what a `reverse` does to hashes at or after its target
+   - [x] Decide: what a `reverse` does to hashes at or after its target
    - [ ] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
    - [ ] Amend push: only a strictly earlier stage, never one already on the
          stack
