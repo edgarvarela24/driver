@@ -252,8 +252,8 @@ Integration tests never touch a real repository. Each test:
    - [x] Hashes: keep each `run_advanced.output_hash` per stage, and
          `verified_code_hash`, in `RunState`
    - [x] Decide: what a `reverse` does to hashes at or after its target
-   - [ ] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
-   - [ ] Amend push: only a strictly earlier stage, never one already on the
+   - [x] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
+   - [x] Amend push: only a strictly earlier stage, never one already on the
          stack
    - [ ] Amend pop: `run_amend_completed` re-hashes the artifact and returns
          to the interrupted stage

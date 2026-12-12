@@ -40,31 +40,45 @@ pub const Stage = enum {
     }
 };
 
+const AmendFrame = struct {
+    target: Stage,
+    reason: []const u8,
+};
+
 pub const RunState = struct {
     stage: Stage,
-    amend_stack: []const Stage,
+    amend_stack: std.ArrayList(AmendFrame),
     gate_passed: bool,
     gear: Gear,
     artifact_hashes: std.EnumArray(Stage, ?[32]u8),
     verified_code_hash: ?[32]u8,
-};
 
-pub fn fold(events: []const Event) !RunState {
-    var state = RunState{
-        .stage = .design,
-        .amend_stack = &[_]Stage{},
-        .gate_passed = false,
-        .gear = .manual,
-        .artifact_hashes = std.EnumArray(Stage, ?[32]u8).init(.{
+    pub fn init() RunState {
+        var buffer: [5]AmendFrame = undefined;
+        const stack = std.ArrayList(AmendFrame).initBuffer(&buffer);
+
+        const hashes = std.EnumArray(Stage, ?[32]u8).init(.{
             .design = null,
             .refine = null,
             .implement = null,
             .verify = null,
             .evolve = null,
             .release = null,
-        }),
-        .verified_code_hash = null,
-    };
+        });
+
+        return RunState{
+            .stage = .design,
+            .amend_stack = stack,
+            .gate_passed = false,
+            .gear = .manual,
+            .artifact_hashes = hashes,
+            .verified_code_hash = null,
+        };
+    }
+};
+
+pub fn fold(events: []const Event) !RunState {
+    var state = RunState.init();
 
     for (events) |e| {
         switch (e.payload) {
@@ -77,7 +91,6 @@ pub fn fold(events: []const Event) !RunState {
                 if (payload.to.isGreaterThan(state.stage)) {
                     return error.CannotReverseToLaterStage;
                 }
-                state.gate_passed = false;
                 if (Stage.verify.isGreaterThan(payload.to) or payload.to == .verify) {
                     state.verified_code_hash = null;
                 }
@@ -85,6 +98,7 @@ pub fn fold(events: []const Event) !RunState {
                     state.artifact_hashes.set(state.stage, null);
                 }
                 state.artifact_hashes.set(state.stage, null);
+                state.gate_passed = false;
             },
             .run_advanced => |payload| {
                 if (!state.gate_passed) {
@@ -98,7 +112,21 @@ pub fn fold(events: []const Event) !RunState {
                 const next_stage = state.stage.next() orelse return error.AlreadyAtFinalStage;
                 state.stage = next_stage;
             },
-            .run_amend_started => {},
+            .run_amend_started => |payload| {
+                if (payload.to.isGreaterThan(state.stage) or payload.to == state.stage) {
+                    return error.CannotAmendToLaterStage;
+                }
+                for (state.amend_stack.items) |frame| {
+                    if (frame.target == payload.to) {
+                        return error.CannotAmendAlreadyOnStack;
+                    }
+                }
+                const new_frame = AmendFrame{
+                    .target = payload.to,
+                    .reason = payload.reason,
+                };
+                try state.amend_stack.appendBounded(new_frame);
+            },
             .run_amend_completed => {},
             .run_checked => |payload| {
                 state.gate_passed = payload.passed;
@@ -261,6 +289,20 @@ fn advanceFrom(stage: Stage) EventPayload {
     } };
 }
 
+/// The amend started to `stage`, carrying the stage and a reason.
+fn amendStartedTo(stage: Stage) EventPayload {
+    return .{ .run_amend_started = .{
+        .to = stage,
+        .reason = "test",
+    } };
+}
+
+fn amendCompleted(stage: Stage) EventPayload {
+    return .{ .run_amend_completed = .{
+        .output_hash = hashOf(stage),
+    } };
+}
+
 /// Fills `buf` with the ledger of a Run that walked from Design to `to`, then
 /// appends `last` if given. Returns the used part.
 fn walk(buf: *[12]Event, to: Stage, last: ?EventPayload) []const Event {
@@ -348,4 +390,26 @@ test "fold: a reverse leaves the hashes a fresh run to its target would have" {
             try std.testing.expectEqual(fresh.verified_code_hash, reversed.verified_code_hash);
         }
     }
+}
+
+test "fold: amend stack can push only strictly earlier stages" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        green, advanceFrom(.refine), // refine -> implement
+        amendStartedTo(.implement), // illegal: not strictly earlier than implement
+    });
+
+    try std.testing.expectError(error.CannotAmendToLaterStage, fold(&events));
+}
+
+test "fold: amend stack cannot push one already on the stack" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        amendStartedTo(.design), // legal: design is strictly earlier than refine
+        amendStartedTo(.design), // illegal: design is already on the stack
+    });
+
+    try std.testing.expectError(error.CannotAmendAlreadyOnStack, fold(&events));
 }
