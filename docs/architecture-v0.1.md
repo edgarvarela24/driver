@@ -255,7 +255,7 @@ Integration tests never touch a real repository. Each test:
    - [x] Amend stack: `[5]AmendFrame` plus a length, replacing the slice
    - [x] Amend push: only a strictly earlier stage, never one already on the
          stack
-   - [ ] Amend pop: `run_amend_completed` re-hashes the artifact and returns
+   - [x] Amend pop: `run_amend_completed` re-hashes the artifact and returns
          to the interrupted stage
    - [ ] Decide: what `RunState.stage` means mid-amend, and whether the green
          check is per frame

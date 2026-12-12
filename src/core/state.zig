@@ -127,7 +127,13 @@ pub fn fold(events: []const Event) !RunState {
                 };
                 try state.amend_stack.appendBounded(new_frame);
             },
-            .run_amend_completed => {},
+            .run_amend_completed => |payload| {
+                if (state.amend_stack.items.len == 0) {
+                    return error.AmendStackEmpty;
+                }
+                const frame = state.amend_stack.pop().?;
+                state.artifact_hashes.set(frame.target, payload.output_hash);
+            },
             .run_checked => |payload| {
                 state.gate_passed = payload.passed;
             },
@@ -280,6 +286,10 @@ fn hashOf(stage: Stage) [32]u8 {
     return @splat(@as(u8, 'A') + @backingInt(stage));
 }
 
+fn amendHashOf(stage: Stage) [32]u8 {
+    return @splat(@backingInt(stage));
+}
+
 /// The advance out of `stage`, carrying that stage's own digest, plus the
 /// code hash when the stage is Verify.
 fn advanceFrom(stage: Stage) EventPayload {
@@ -299,7 +309,7 @@ fn amendStartedTo(stage: Stage) EventPayload {
 
 fn amendCompleted(stage: Stage) EventPayload {
     return .{ .run_amend_completed = .{
-        .output_hash = hashOf(stage),
+        .output_hash = amendHashOf(stage),
     } };
 }
 
@@ -412,4 +422,19 @@ test "fold: amend stack cannot push one already on the stack" {
     });
 
     try std.testing.expectError(error.CannotAmendAlreadyOnStack, fold(&events));
+}
+
+test "fold: run_amend_completed re-hashes the artifact and returns to the interrupted stage" {
+    const events = ledger(&.{
+        .run_started,
+        green, advanceFrom(.design), // design -> refine
+        green, advanceFrom(.refine), // refine -> implement
+        amendStartedTo(.design), // legal: design is strictly earlier than implement
+        amendCompleted(.design), // re-hash design and return to implement
+    });
+
+    const state = try fold(&events);
+
+    try std.testing.expectEqual(Stage.implement, state.stage);
+    try std.testing.expectEqual(amendHashOf(.design), state.artifact_hashes.get(.design));
 }
